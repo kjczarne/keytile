@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.keytile" path="/org/gnome/shell/extensions/keytile/">
+    <key name="toggle-tiling" type="as">
+      <default><![CDATA[['<Super>t']]]></default>
+      <summary>Tile / untile the current monitor on the current workspace</summary>
+    </key>
+    <key name="arrange-mode" type="as">
+      <default><![CDATA[['<Super>Return']]]></default>
+      <summary>Enter arrange mode (tiles the current monitor/workspace first if needed)</summary>
+    </key>
+    <key name="focus-left" type="as">
+      <default><![CDATA[['<Super><Alt>h']]]></default>
+      <summary>Focus the window left</summary>
+    </key>
+    <key name="focus-down" type="as">
+      <default><![CDATA[['<Super><Alt>j']]]></default>
+      <summary>Focus the window below</summary>
+    </key>
+    <key name="focus-up" type="as">
+      <default><![CDATA[['<Super><Alt>k']]]></default>
+      <summary>Focus the window above</summary>
+    </key>
+    <key name="focus-right" type="as">
+      <default><![CDATA[['<Super><Alt>l']]]></default>
+      <summary>Focus the window right</summary>
+    </key>
+    <key name="move-left" type="as">
+      <default><![CDATA[['<Super><Alt><Shift>h']]]></default>
+      <summary>Move the focused window left in the layout</summary>
+    </key>
+    <key name="move-down" type="as">
+      <default><![CDATA[['<Super><Alt><Shift>j']]]></default>
+      <summary>Move the focused window down in the layout</summary>
+    </key>
+    <key name="move-up" type="as">
+      <default><![CDATA[['<Super><Alt><Shift>k']]]></default>
+      <summary>Move the focused window up in the layout</summary>
+    </key>
+    <key name="move-right" type="as">
+      <default><![CDATA[['<Super><Alt><Shift>l']]]></default>
+      <summary>Move the focused window right in the layout</summary>
+    </key>
+    <key name="resize-left" type="as">
+      <default><![CDATA[['<Super><Alt><Control>h']]]></default>
+      <summary>Resize in the layout (left)</summary>
+    </key>
+    <key name="resize-down" type="as">
+      <default><![CDATA[['<Super><Alt><Control>j']]]></default>
+      <summary>Resize in the layout (down)</summary>
+    </key>
+    <key name="resize-up" type="as">
+      <default><![CDATA[['<Super><Alt><Control>k']]]></default>
+      <summary>Resize in the layout (up)</summary>
+    </key>
+    <key name="resize-right" type="as">
+      <default><![CDATA[['<Super><Alt><Control>l']]]></default>
+      <summary>Resize in the layout (right)</summary>
+    </key>
+    <key name="arrange-key-left" type="as">
+      <default><![CDATA[['Left', 'h']]]></default>
+      <summary>Arrange mode: keys for left (plain keys, no modifiers)</summary>
+    </key>
+    <key name="arrange-key-down" type="as">
+      <default><![CDATA[['Down', 'j']]]></default>
+      <summary>Arrange mode: keys for down (plain keys, no modifiers)</summary>
+    </key>
+    <key name="arrange-key-up" type="as">
+      <default><![CDATA[['Up', 'k']]]></default>
+      <summary>Arrange mode: keys for up (plain keys, no modifiers)</summary>
+    </key>
+    <key name="arrange-key-right" type="as">
+      <default><![CDATA[['Right', 'l']]]></default>
+      <summary>Arrange mode: keys for right (plain keys, no modifiers)</summary>
+    </key>
+    <key name="arrange-move-modifier" type="s">
+      <choices><choice value='Shift'/><choice value='Control'/><choice value='Alt'/></choices>
+      <default>'Shift'</default>
+      <summary>Arrange mode: modifier that moves the window</summary>
+    </key>
+    <key name="arrange-resize-modifier" type="s">
+      <choices><choice value='Shift'/><choice value='Control'/><choice value='Alt'/></choices>
+      <default>'Control'</default>
+      <summary>Arrange mode: modifier that resizes</summary>
+    </key>
+    <key name="gap" type="i">
+      <default>8</default>
+      <range min="0" max="64"/>
+      <summary>Gap between tiled windows and screen edges, in px</summary>
+    </key>
+    <key name="master-ratio" type="d">
+      <default>0.55</default>
+      <range min="0.15" max="0.85"/>
+      <summary>Initial width fraction of the master (left) column</summary>
+    </key>
+    <key name="highlight-enabled" type="b">
+      <default>true</default>
+      <summary>Draw a border around the focused window</summary>
+    </key>
+    <key name="border-width" type="i">
+      <default>3</default>
+      <range min="1" max="16"/>
+      <summary>Focus border width, in px</summary>
+    </key>
+    <key name="border-color" type="s">
+      <default>'#3584e4'</default>
+      <summary>Focus border color (CSS color)</summary>
+    </key>
+    <key name="arrange-border-color" type="s">
+      <default>'#e66100'</default>
+      <summary>Focus border and active-slot color while in arrange mode</summary>
+    </key>
+    <key name="border-radius" type="i">
+      <default>12</default>
+      <range min="0" max="32"/>
+      <summary>Corner radius of the focus border and overlay slots, in px</summary>
+    </key>
+    <key name="overlay-enabled" type="b">
+      <default>true</default>
+      <summary>Show the tint overlay in arrange mode</summary>
+    </key>
+    <key name="overlay-opacity" type="i">
+      <default>60</default>
+      <range min="10" max="100"/>
+      <summary>Overlay tint strength, in percent</summary>
+    </key>
+    <key name="arrange-timeout" type="i">
+      <default>15</default>
+      <range min="0" max="300"/>
+      <summary>Leave arrange mode after this many seconds without a key press (0 = never)</summary>
+    </key>
+    <key name="debug-logging" type="b">
+      <default>false</default>
+      <summary>Log placement corrections to the system journal</summary>
+    </key>
+  </schema>
+</schemalist>
