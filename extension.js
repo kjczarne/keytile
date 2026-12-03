@@ -3,10 +3,12 @@
 // Tiling is scoped to ONE monitor on ONE workspace (a "group"). Toggling it on the
 // current monitor/workspace never affects any other monitor or workspace.
 //
-//   Super+T      tile / untile the group under focus (restores original geometry)
-//   Super+Enter  arrange mode for that group:
-//                arrows or hjkl = focus, Shift+dir = move, Ctrl+dir = resize,
-//                Enter / Esc / Super+Enter = leave (also leaves after inactivity)
+//   Super+T          tile / untile the group under focus (restores original geometry)
+//   Super+Alt+Space  next layout for that group (see layouts.js)
+//   Super+Enter      arrange mode for that group:
+//                    arrows or hjkl = focus, Shift+dir = move, Ctrl+dir = resize,
+//                    Space = next layout, Enter / Esc / Super+Enter = leave
+//                    (also leaves after inactivity)
 //
 // Arrange mode deliberately does NOT take a modal grab. It grabs only its own keys
 // as global accelerators for as long as it is active, so the rest of the desktop
@@ -21,6 +23,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+import {LAYOUT_IDS, arrange, columnsAxis, dwindle, layoutLabel, nextLayout} from './layouts.js';
 
 const RATIO_STEP = 0.05;
 const WEIGHT_STEP = 1.25;
@@ -37,7 +41,7 @@ const MODIFIER_LABEL = {Shift: 'Shift', Control: 'Ctrl', Alt: 'Alt'};
 
 // Global shortcuts (gsettings keys of type 'as'), all user-configurable in Preferences.
 const KEYBINDINGS = [
-    'toggle-tiling', 'arrange-mode',
+    'toggle-tiling', 'arrange-mode', 'cycle-layout',
     ...DIRS.map(d => `focus-${d}`),
     ...DIRS.map(d => `move-${d}`),
     ...DIRS.map(d => `resize-${d}`),
@@ -200,7 +204,11 @@ function arrangeHint(settings) {
     const sets = [focus];
     const mv = MODIFIER_LABEL[settings.get_string('arrange-move-modifier')] ?? 'Shift';
     const rs = MODIFIER_LABEL[settings.get_string('arrange-resize-modifier')] ?? 'Ctrl';
-    return `release Super  ·  ${sets.join(' / ')} focus  ·  ${mv} move  ·  ${rs} resize  ·  Enter / Esc done`;
+    return `release Super  ·  ${sets.join(' / ')} focus  ·  ${mv} move  ·  ${rs} resize  ·  Space layout  ·  Enter / Esc done`;
+}
+
+function clampRatio(r) {
+    return Math.min(0.85, Math.max(0.15, r));
 }
 
 // St.BoxLayout got an `orientation` property in GNOME 48; `vertical` before that.
@@ -322,10 +330,13 @@ class Group {
         this.key = key;
         this.ws = ws;               // Meta.Workspace, or null for a secondary monitor shared by all workspaces
         this.monitor = monitor;
-        this.order = [];            // first visible window = master
+        this.order = [];            // layout order; first visible window = master
         this.saved = new Map();     // win -> {rect, maximized}
-        this.weights = new Map();   // win -> stack height weight
-        this.ratio = ext.settings.get_double('master-ratio');
+        this.weights = new Map();   // win -> size weight (master-stack stack, columns)
+        this.ratio = ext.settings.get_double('master-ratio'); // master width / first dwindle split
+        this.splitRatios = [];      // dwindle split k >= 1 -> first part's share (default 0.5)
+        this.layoutName = ext.settings.get_string('default-layout');
+        this.lastFocused = null;    // where 'after-focused' inserts new windows
         this._winSignals = new Map();
         this._sources = new Set();
         this._queued = false;
@@ -347,13 +358,23 @@ class Group {
         return this.order.includes(win);
     }
 
+    // saveGeometry: true for windows present when tiling starts (kept in on-screen
+    // order, restored on untile); false for windows that join later, which are
+    // placed according to the 'new-window-position' setting.
     add(win, saveGeometry) {
         if (this.has(win))
             return;
-        if (saveGeometry)
+        if (saveGeometry) {
             this.saved.set(win, {rect: frameRect(win), maximized: isFullyMaximized(win)});
-        this.order.push(win);
+            this.order.push(win);
+        } else {
+            this._insert(win);
+        }
         this.weights.set(win, 1);
+        // A new window usually has focus before it is adopted; that focus change
+        // happened while it was not ours, so record it here.
+        if (global.display.get_focus_window() === win)
+            this.lastFocused = win;
         this._ext.claim(win, this);
         // Half-screen snapping (Super+←/→) fights the layout: snap the window back into its slot.
         // A full maximize is left alone until the next layout pass.
@@ -369,6 +390,16 @@ class Group {
         ]);
     }
 
+    _insert(win) {
+        const pos = this._ext.settings.get_string('new-window-position');
+        if (pos === 'main')
+            this.order.unshift(win);
+        else if (pos === 'after-focused' && this.has(this.lastFocused))
+            this.order.splice(this.order.indexOf(this.lastFocused) + 1, 0, win);
+        else
+            this.order.push(win);
+    }
+
     remove(win) {
         const i = this.order.indexOf(win);
         if (i < 0)
@@ -376,6 +407,8 @@ class Group {
         this.order.splice(i, 1);
         this.weights.delete(win);
         this.saved.delete(win);
+        if (this.lastFocused === win)
+            this.lastFocused = null;
         for (const id of this._winSignals.get(win) ?? []) {
             try {
                 win.disconnect(id);
@@ -395,32 +428,60 @@ class Group {
         return ws.get_work_area_for_monitor(this.monitor);
     }
 
+    // Work area inset by the outer gap.
+    _box(gap) {
+        const a = this.workArea();
+        return {x: a.x + gap, y: a.y + gap, width: a.width - 2 * gap, height: a.height - 2 * gap};
+    }
+
+    _splitFrac(k) {
+        return k === 0 ? this.ratio : this.splitRatios[k] ?? 0.5;
+    }
+
     computeRects() {
         const gap = this._ext.settings.get_int('gap');
         const wins = this.visibleWindows();
         const rects = new Map();
-        if (wins.length === 0)
-            return rects;
-        const a = this.workArea();
-        const x0 = a.x + gap, y0 = a.y + gap;
-        const W = a.width - 2 * gap, H = a.height - 2 * gap;
-        if (wins.length === 1) {
-            rects.set(wins[0], {x: x0, y: y0, width: W, height: H});
-            return rects;
-        }
-        const mw = Math.round((W - gap) * this.ratio);
-        rects.set(wins[0], {x: x0, y: y0, width: mw, height: H});
-        const stack = wins.slice(1);
-        const sx = x0 + mw + gap, sw = W - mw - gap;
-        const total = stack.reduce((s, w) => s + this.weights.get(w), 0);
-        const avail = H - gap * (stack.length - 1);
-        let y = y0;
-        stack.forEach((w, i) => {
-            const h = i === stack.length - 1 ? y0 + H - y : Math.round(avail * this.weights.get(w) / total);
-            rects.set(w, {x: sx, y, width: sw, height: h});
-            y += h + gap;
+        const list = arrange(this.layoutName, wins.length, this._box(gap), gap, {
+            ratio: this.ratio,
+            weights: wins.map(w => this.weights.get(w)),
+            fracAt: k => this._splitFrac(k),
+        });
+        wins.forEach((w, i) => {
+            const r = list[i];
+            // Many windows plus a large gap could squeeze a slot to nothing.
+            rects.set(w, {x: r.x, y: r.y, width: Math.max(1, r.width), height: Math.max(1, r.height)});
         });
         return rects;
+    }
+
+    setLayout(name) {
+        this.layoutName = LAYOUT_IDS.includes(name) ? name : LAYOUT_IDS[0];
+        for (const w of this.order)
+            this.weights.set(w, 1);
+        this.splitRatios = [];
+        this.layout();
+    }
+
+    // The window reached from `win` in `dir`. Monocle stacks every window in one
+    // slot, so there left/up is the previous window and right/down the next.
+    neighbourOf(win, dir) {
+        if (this.layoutName === 'monocle') {
+            const wins = this.visibleWindows();
+            const i = wins.indexOf(win);
+            if (i < 0)
+                return null;
+            return wins[dir === 'left' || dir === 'up' ? i - 1 : i + 1] ?? null;
+        }
+        return neighbour(win, this.computeRects(), dir);
+    }
+
+    // Topmost visible member (the one you see in Monocle).
+    topWindow() {
+        const wins = this.visibleWindows();
+        if (wins.length === 0)
+            return null;
+        return global.display.sort_windows_by_stacking(wins).at(-1) ?? null;
     }
 
     _timeout(ms, fn) {
@@ -481,20 +542,61 @@ class Group {
         this.layout();
     }
 
+    // master-stack: left/right move the main divider, up/down resize a stack window.
+    // dwindle:      move the nearest divider on that axis (the window's own split
+    //               first, then its ancestors') in the direction pressed.
+    // columns:      along the row, right/down grows the window, left/up shrinks it.
+    // grid, monocle: nothing to resize.
     resize(win, dir) {
         const wins = this.visibleWindows();
-        if (wins.length < 2)
+        const i = wins.indexOf(win);
+        if (wins.length < 2 || i < 0)
             return;
-        if (dir === 'left' || dir === 'right') {
-            const r = this.ratio + (dir === 'right' ? RATIO_STEP : -RATIO_STEP);
-            this.ratio = Math.min(0.85, Math.max(0.15, r));
-        } else {
-            if (wins[0] === win || wins.length < 3)
-                return; // the master and a lone stack window span the full height
-            const f = dir === 'down' ? WEIGHT_STEP : 1 / WEIGHT_STEP;
-            this.weights.set(win, Math.min(8, Math.max(0.125, this.weights.get(win) * f)));
+        const horizontal = dir === 'left' || dir === 'right';
+        const forward = dir === 'right' || dir === 'down';
+        const step = forward ? RATIO_STEP : -RATIO_STEP;
+        switch (this.layoutName) {
+        case 'master-stack':
+            if (horizontal) {
+                this.ratio = clampRatio(this.ratio + step);
+            } else {
+                if (i === 0 || wins.length < 3)
+                    return; // the master and a lone stack window span the full height
+                this._scaleWeight(win, forward);
+            }
+            break;
+        case 'dwindle': {
+            const gap = this._ext.settings.get_int('gap');
+            const {axes} = dwindle(wins.length, this._box(gap), gap, k => this._splitFrac(k));
+            const want = horizontal ? 'h' : 'v';
+            let k = Math.min(i, wins.length - 2);
+            while (k >= 0 && axes[k] !== want)
+                k--;
+            if (k < 0)
+                return;
+            const f = clampRatio(this._splitFrac(k) + step);
+            if (k === 0)
+                this.ratio = f;
+            else
+                this.splitRatios[k] = f;
+            break;
+        }
+        case 'columns': {
+            const gap = this._ext.settings.get_int('gap');
+            if (horizontal !== (columnsAxis(this._box(gap)) === 'h'))
+                return;
+            this._scaleWeight(win, forward);
+            break;
+        }
+        default:
+            return;
         }
         this.layout();
+    }
+
+    _scaleWeight(win, grow) {
+        const f = grow ? WEIGHT_STEP : 1 / WEIGHT_STEP;
+        this.weights.set(win, Math.min(8, Math.max(0.125, this.weights.get(win) * f)));
     }
 
     _disconnectAll() {
@@ -565,20 +667,26 @@ class ArrangeOverlay {
         this._root.add_child(this._dim);
         this._slots = [];
 
-        const mon = Main.layoutManager.monitors[group.monitor];
         this._hint = new St.BoxLayout({style_class: 'keytile-hint', reactive: false});
-        this._hint.add_child(new St.Label({text: 'ARRANGE   ', style_class: 'keytile-hint-title'}));
+        this._hintTitle = new St.Label({style_class: 'keytile-hint-title'});
+        this._hint.add_child(this._hintTitle);
         this._hint.add_child(new St.Label({text: arrangeHint(ext.settings)}));
         this._root.add_child(this._hint);
+        this.update();
+    }
+
+    _updateHint() {
+        this._hintTitle.text = `ARRANGE · ${layoutLabel(this._group.layoutName).toUpperCase()}   `;
+        const mon = Main.layoutManager.monitors[this._group.monitor];
         const [, natW] = this._hint.get_preferred_width(-1);
         this._hint.set_position(Math.round(mon.x + (mon.width - natW) / 2), mon.y + 48);
-        this.update();
     }
 
     update() {
         for (const a of this._slots)
             a.destroy();
         this._slots = [];
+        this._updateHint();
 
         const s = this._ext.settings;
         const show = s.get_boolean('overlay-enabled');
@@ -597,15 +705,26 @@ class ArrangeOverlay {
         this._dim.set_size(mon.width, mon.height);
         this._dim.set_style(`background-color: rgba(0,0,0,${(0.35 * strength).toFixed(3)});`);
 
-        const rects = this._group.computeRects();
+        const g = this._group;
+        let rects = g.computeRects();
         const focus = global.display.get_focus_window();
         const active = rects.has(focus) ? focus : null;
+
+        // Monocle: every slot is the same rect, so draw only the one on top,
+        // tagged with its place in the cycle.
+        let position = '';
+        if (g.layoutName === 'monocle' && rects.size > 0) {
+            const shown = active ?? g.topWindow();
+            const wins = g.visibleWindows();
+            position = `  ·  ${wins.indexOf(shown) + 1} / ${wins.length}`;
+            rects = new Map([[shown, rects.get(shown)]]);
+        }
 
         // Which arrow reaches which neighbour from the active window.
         const arrows = new Map();
         if (active) {
             for (const dir of Object.keys(ARROW)) {
-                const n = neighbour(active, rects, dir);
+                const n = g.neighbourOf(active, dir);
                 if (n)
                     arrows.set(n, [...(arrows.get(n) ?? []), ARROW[dir]]);
             }
@@ -631,7 +750,7 @@ class ArrangeOverlay {
                 style_class: 'keytile-slot-box',
             });
             if (isActive) {
-                box.add_child(new St.Label({text: 'ACTIVE', style_class: 'keytile-slot-tag', x_align: Clutter.ActorAlign.CENTER}));
+                box.add_child(new St.Label({text: `ACTIVE${position}`, style_class: 'keytile-slot-tag', x_align: Clutter.ActorAlign.CENTER}));
             } else if (arrows.has(w)) {
                 box.add_child(new St.Label({text: arrows.get(w).join(' '), style_class: 'keytile-slot-arrow', x_align: Clutter.ActorAlign.CENTER}));
             }
@@ -680,6 +799,7 @@ class ArrangeMode {
         }
         for (const k of ['Escape', 'Return', 'KP_Enter'])
             accels.push([k, 'exit', null]);
+        accels.push(['space', 'cycle', null]);
 
         for (const [accel, verb, dir] of accels) {
             const action = global.display.grab_accelerator(accel, Meta.KeyBindingFlags.NONE);
@@ -748,6 +868,10 @@ class ArrangeMode {
         }
         this._armTimeout();
         const g = this.group;
+        if (verb === 'cycle') {
+            g.setLayout(nextLayout(g.layoutName)); // redraws the overlay via onLayout
+            return;
+        }
         let win = global.display.get_focus_window();
         if (!g.has(win) || !g.visibleWindows().includes(win)) {
             win = g.visibleWindows()[0];
@@ -755,11 +879,10 @@ class ArrangeMode {
             this.overlay?.update();
             return;
         }
-        const rects = g.computeRects();
         if (verb === 'focus') {
-            neighbour(win, rects, dir)?.activate(global.get_current_time());
+            g.neighbourOf(win, dir)?.activate(global.get_current_time());
         } else if (verb === 'move') {
-            const other = neighbour(win, rects, dir);
+            const other = g.neighbourOf(win, dir);
             if (other)
                 g.swap(win, other);
         } else if (verb === 'resize') {
@@ -816,6 +939,12 @@ export default class KeyTileExtension extends Extension {
                         this._reassign(win);
                         this._winGroup.get(win)?.queueLayout(); // dragged by mouse: snap back
                     });
+            })],
+            [d, d.connect('notify::focus-window', () => {
+                const win = d.get_focus_window();
+                const g = win ? this._winGroup.get(win) : null;
+                if (g)
+                    g.lastFocused = win;
             })],
             [d, d.connect('workareas-changed', () => this._forEachGroup(g => g.queueLayout()))],
             [wm, wm.connect('workspace-removed', () => this._pruneWorkspaces())],
@@ -876,6 +1005,8 @@ export default class KeyTileExtension extends Extension {
             return this.toggle();
         if (name === 'arrange-mode')
             return this.startArrange();
+        if (name === 'cycle-layout')
+            return this.cycleLayout();
         const [verb, dir] = name.split('-');
         if (verb === 'focus')
             return this.focusDirection(dir);
@@ -898,6 +1029,9 @@ export default class KeyTileExtension extends Extension {
                 g.ratio = r;
                 g.queueLayout();
             });
+        } else if (key === 'default-layout') {
+            const l = this.settings.get_string('default-layout');
+            this._forEachGroup(g => g.setLayout(l));
         } else if (this._arrange) {
             this._arrange.overlay?.update();
         }
@@ -1098,24 +1232,56 @@ export default class KeyTileExtension extends Extension {
         this._arrange = new ArrangeMode(this, this._groups.get(t.key));
     }
 
+    // Switch the group under focus to its next layout.
+    cycleLayout() {
+        const t = this._activeTarget();
+        const g = this._groups.get(t.key);
+        if (!g) {
+            this._notify(t.monitor, 'Not tiled');
+            return;
+        }
+        g.setLayout(nextLayout(g.layoutName));
+        this._notify(t.monitor, `Layout: ${layoutLabel(g.layoutName)}`);
+    }
+
     // Focus the nearest window in `dir` on the current workspace, across displays.
     // Tiled windows are judged by their slot, floating ones by their frame.
+    // In Monocle, first step through the group's windows, then leave the display.
     focusDirection(dir) {
         const ws = global.workspace_manager.get_active_workspace();
+        const focus = global.display.get_focus_window();
+        const fg = focus ? this._winGroup.get(focus) : null;
+        if (fg?.layoutName === 'monocle') {
+            const next = fg.neighbourOf(focus, dir);
+            if (next) {
+                next.activate(global.get_current_time());
+                return;
+            }
+        }
         const rects = new Map();
+        const hidden = new Set(); // Monocle windows under the one on top
         for (const g of this._groups.values()) {
-            if (g.ws === null || g.ws === ws) {
-                for (const [w, r] of g.computeRects())
+            if (g.ws !== null && g.ws !== ws)
+                continue;
+            const groupRects = g.computeRects();
+            if (g.layoutName === 'monocle') {
+                const shown = groupRects.has(focus) ? focus : g.topWindow();
+                for (const w of groupRects.keys()) {
+                    if (w !== shown)
+                        hidden.add(w);
+                }
+            }
+            for (const [w, r] of groupRects) {
+                if (!hidden.has(w))
                     rects.set(w, r);
             }
         }
         for (const w of global.display.list_all_windows()) {
-            if (!rects.has(w) && isAlive(w) && !w.minimized &&
+            if (!rects.has(w) && !hidden.has(w) && isAlive(w) && !w.minimized &&
                 w.get_window_type() === Meta.WindowType.NORMAL && !w.is_skip_taskbar() &&
                 w.located_on_workspace(ws))
                 rects.set(w, frameRect(w));
         }
-        const focus = global.display.get_focus_window();
         if (!focus || !rects.has(focus)) {
             // Nothing focused here: start from the window under the pointer's display.
             const m = global.display.get_current_monitor();
@@ -1135,7 +1301,7 @@ export default class KeyTileExtension extends Extension {
             return;
         }
         if (verb === 'move') {
-            const other = neighbour(win, g.computeRects(), dir);
+            const other = g.neighbourOf(win, dir);
             if (other)
                 g.swap(win, other);
         } else {

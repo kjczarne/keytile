@@ -14,14 +14,15 @@ layout across all workspaces, matching how GNOME treats its windows.
 | Keys | Action |
 |---|---|
 | `Super+T` | Tile / untile this display on this workspace. Untiling restores each window's original position and size. |
+| `Super+Alt+Space` | Switch this display on this workspace to the next [layout](#layouts) |
 | `Super+Alt+H/J/K/L` | Focus the window left / below / above / right. Works tiled or floating, across displays. |
 | `Super+Alt+Shift+H/J/K/L` | Move (swap) the focused window in its layout |
-| `Super+Alt+Ctrl+H/L` | Move the divider between the main column and the stack |
-| `Super+Alt+Ctrl+J/K` | Resize the focused stack window |
+| `Super+Alt+Ctrl+H/J/K/L` | Resize in the layout (what this does [depends on the layout](#layouts)) |
 | `Super+Enter` | Arrange mode (tiles first if needed), with the tint overlay |
 | ↳ `←↓↑→` / `hjkl` | Focus (each direction can have two keys) |
 | ↳ `Shift` + direction | Move (modifier configurable) |
 | ↳ `Ctrl` + direction | Resize (modifier configurable) |
+| ↳ `Space` | Next layout |
 | ↳ `Enter` / `Esc` / `Super+Enter` | Leave |
 
 `Super+H` (minimize) and `Super+L` (lock screen) are GNOME's, which is why the direct shortcuts
@@ -32,6 +33,36 @@ shortcut back later: `gsettings reset <schema> <key>` (e.g.
 
 Release Super after pressing `Super+Enter`: `Super+arrows` are GNOME's own half-screen shortcuts.
 
+## Layouts
+
+Each tiled display/workspace has its own layout. `Super+Alt+Space` (or `Space` in arrange mode)
+cycles through them; Preferences → Appearance → Layout → "Default layout" sets the one used when
+tiling starts (changing it there re-lays every tiled display).
+
+| Layout | Arrangement | Resize (`Super+Alt+Ctrl` + direction) |
+|---|---|---|
+| **Main + stack** | One main window on the left, the rest stacked on the right | Left / right move the main divider; up / down resize a stack window |
+| **Dwindle** | Each window splits the remaining space in half along its longer side, so windows spiral inward | Moves the nearest divider on that axis in the direction pressed |
+| **Columns** | All windows side by side (rows on a portrait display) | Along the row: right / down grows the focused window, left / up shrinks it |
+| **Grid** | About √n × √n cells; the last row stretches to fill | — |
+| **Monocle** | Every window fills the display; the focused one is on top | — |
+
+In Monocle, focus left / up and right / down step to the previous / next window; at either end
+they move on to the neighbouring display as usual. Move swaps with the previous / next window.
+
+"Main column width" in Preferences sets both the main column (Main + stack) and the first split
+(Dwindle). Switching layout resets per-window sizes.
+
+### Where new windows go
+
+Preferences → Appearance → Layout → "New windows go":
+
+- **After the focused window** (default): the new window follows the one you were working in. In
+  Dwindle it splits that window's space; in Main + stack, opened from the main window it goes to
+  the top of the stack.
+- **At the end**: always last (bottom of the stack in Main + stack).
+- **As the main window**: takes the first slot; everything else moves down one place.
+
 ## How arrange mode captures keys
 
 It does **not** take a modal grab of the keyboard and mouse. While active it registers its
@@ -41,7 +72,7 @@ Version 1 used a modal grab, which could leave the desktop unresponsive.
 
 ## Behaviour
 
-- New windows on a tiled display/workspace join the stack. Closed or minimized ones leave and the rest re-tile.
+- New windows on a tiled display/workspace join the layout ([where](#where-new-windows-go) is configurable). Closed or minimized ones leave and the rest re-tile.
 - Windows moved to another display/workspace leave the layout (and join the target's if it is tiled).
 - A tiled window dragged with the mouse, or snapped with `Super+←/→`, snaps back into its slot.
 - Windows opened after tiling stay where they are on untile.
@@ -65,6 +96,7 @@ journalctl --user -b -o cat /usr/bin/gnome-shell | grep KeyTile
 ## Install
 
 ```bash
+gnome-extensions pack --force --extra-source=layouts.js   # builds keytile@local.shell-extension.zip
 gnome-extensions install --force keytile@local.shell-extension.zip
 # Wayland: log out and back in, then
 gnome-extensions enable keytile@local

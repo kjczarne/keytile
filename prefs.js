@@ -7,15 +7,24 @@ import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import {LAYOUTS} from './layouts.js';
+
 const DIRS = ['left', 'down', 'up', 'right'];
 const DIR_LABEL = {left: 'Left', down: 'Down', up: 'Up', right: 'Right'};
 const MODIFIERS = ['Shift', 'Control', 'Alt'];
 const MODIFIER_LABEL = {Shift: 'Shift', Control: 'Ctrl', Alt: 'Alt'};
-const RESERVED_PLAIN = new Set([Gdk.KEY_Escape, Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_BackSpace]);
+const RESERVED_PLAIN = new Set([Gdk.KEY_Escape, Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_BackSpace, Gdk.KEY_space]);
+
+const NEW_WINDOW_POSITIONS = [
+    {id: 'after-focused', label: 'After the focused window'},
+    {id: 'end', label: 'At the end'},
+    {id: 'main', label: 'As the main window'},
+];
 
 const KEYTILE_BINDINGS = {
     'toggle-tiling': 'Tile / untile',
     'arrange-mode': 'Arrange mode',
+    'cycle-layout': 'Next layout',
     ...Object.fromEntries(DIRS.map(d => [`focus-${d}`, `Focus ${d === 'up' ? 'above' : d === 'down' ? 'below' : d}`])),
     ...Object.fromEntries(DIRS.map(d => [`move-${d}`, `Move ${d}`])),
     ...Object.fromEntries(DIRS.map(d => [`resize-${d}`, `Resize ${d}`])),
@@ -184,7 +193,7 @@ function captureKey(parent, {plain, title, check}, onDone) {
                 return Gdk.EVENT_STOP;
             }
             if (RESERVED_PLAIN.has(key)) {
-                showError('Esc, Enter and Backspace are reserved for leaving arrange mode.');
+                showError('Esc, Enter and Backspace are reserved for leaving arrange mode, and Space for switching layout.');
                 return Gdk.EVENT_STOP;
             }
         } else if (mask === 0) {
@@ -341,6 +350,25 @@ function modifierRow(settings, key, otherKey, title, subtitle) {
     return row;
 }
 
+// A string setting with a fixed set of values; choices = [{id, label}].
+function choiceRow(settings, key, title, subtitle, choices) {
+    const row = new Adw.ComboRow({
+        title, subtitle,
+        model: Gtk.StringList.new(choices.map(c => c.label)),
+    });
+    let updating = false;
+    trackSetting(settings, key, row, () => {
+        updating = true;
+        row.selected = Math.max(0, choices.findIndex(c => c.id === settings.get_string(key)));
+        updating = false;
+    });
+    row.connect('notify::selected', () => {
+        if (!updating)
+            settings.set_string(key, choices[row.selected].id);
+    });
+    return row;
+}
+
 function colorRow(settings, key, title, subtitle = '') {
     const button = new Gtk.ColorDialogButton({
         dialog: new Gtk.ColorDialog({with_alpha: false}),
@@ -397,22 +425,30 @@ export default class KeyTilePreferences extends ExtensionPreferences {
         });
         general.add(shortcutRow(window, settings, 'toggle-tiling', 'This display on this workspace only; untiling restores positions'));
         general.add(shortcutRow(window, settings, 'arrange-mode', 'Tiles first if needed'));
+        general.add(shortcutRow(window, settings, 'cycle-layout',
+            `This display on this workspace: ${LAYOUTS.map(l => l.label).join(' → ')}`));
         keysPage.add(general);
 
         const focus = new Adw.PreferencesGroup({
             title: 'Focus',
-            description: 'Works on any workspace, tiled or not, and across displays.',
+            description: 'Works on any workspace, tiled or not, and across displays. ' +
+                'In Monocle it steps through the stacked windows before leaving the display.',
         });
         DIRS.forEach(d => focus.add(shortcutRow(window, settings, `focus-${d}`)));
         keysPage.add(focus);
 
-        const move = new Adw.PreferencesGroup({title: 'Move', description: 'Swaps the focused window with its neighbour in the layout.'});
+        const move = new Adw.PreferencesGroup({
+            title: 'Move',
+            description: 'Swaps the focused window with its neighbour in the layout (in Monocle: the previous / next window).',
+        });
         DIRS.forEach(d => move.add(shortcutRow(window, settings, `move-${d}`)));
         keysPage.add(move);
 
         const resize = new Adw.PreferencesGroup({
             title: 'Resize',
-            description: 'Left / right move the divider between the main column and the stack; up / down resize a stack window.',
+            description: 'Main + stack: left / right move the divider between the main column and the stack, ' +
+                'up / down resize a stack window. Dwindle: moves the nearest divider in that direction. ' +
+                'Columns: grows or shrinks the focused window. Grid and Monocle: no effect.',
         });
         DIRS.forEach(d => resize.add(shortcutRow(window, settings, `resize-${d}`)));
         keysPage.add(resize);
@@ -420,7 +456,7 @@ export default class KeyTilePreferences extends ExtensionPreferences {
         const arrange = new Adw.PreferencesGroup({
             title: 'Inside arrange mode',
             description: 'Single keys, active only while arrange mode is on. Each direction can have two keys. ' +
-                'Enter and Esc always leave.',
+                'Enter and Esc always leave; Space switches the layout.',
         });
         DIRS.forEach(d => arrange.add(arrangeKeyRow(window, settings, d)));
         arrange.add(modifierRow(settings, 'arrange-move-modifier', 'arrange-resize-modifier', 'Hold to move', 'Modifier + direction key'));
@@ -450,8 +486,13 @@ export default class KeyTilePreferences extends ExtensionPreferences {
         page.add(border);
 
         const layout = new Adw.PreferencesGroup({title: 'Layout'});
+        layout.add(choiceRow(settings, 'default-layout', 'Default layout',
+            'Applies to every tiled display; the Next layout shortcut changes one display at a time', LAYOUTS));
+        layout.add(choiceRow(settings, 'new-window-position', 'New windows go',
+            'Where newly opened windows join', NEW_WINDOW_POSITIONS));
         layout.add(spinRow(settings, 'gap', 'Window spacing', 'Pixels between windows and around the screen edge', 0, 64, 1));
-        layout.add(spinRow(settings, 'master-ratio', 'Main column width', 'Fraction of the screen used by the left window', 0.15, 0.85, 0.05, 2));
+        layout.add(spinRow(settings, 'master-ratio', 'Main column width',
+            'Fraction used by the left window (Main + stack) or the first split (Dwindle)', 0.15, 0.85, 0.05, 2));
         page.add(layout);
 
         const overlay = new Adw.PreferencesGroup({title: 'Arrange mode'});

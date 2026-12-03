@@ -1,7 +1,7 @@
 {
   "uuid": "keytile@local",
   "name": "KeyTile",
-  "description": "Minimal keyboard-only tiling for GNOME Shell, scoped to one display on one workspace. Super+T tiles/untiles (restoring original positions). Super+Alt+h/j/k/l moves focus by direction, add Shift to move windows and Ctrl to resize. Super+Enter enters arrange mode with a tint overlay. All shortcuts are configurable, with GNOME conflict detection. Stays enabled on the lock screen only to keep tiling state; its shortcuts are inactive while locked.",
+  "description": "Minimal keyboard-only tiling for GNOME Shell, scoped to one display on one workspace. Super+T tiles/untiles (restoring original positions); Super+Alt+Space cycles layouts (main + stack, dwindle, columns, grid, monocle). Super+Alt+h/j/k/l moves focus by direction, add Shift to move windows and Ctrl to resize. Super+Enter enters arrange mode with a tint overlay. All shortcuts are configurable, with GNOME conflict detection. Stays enabled on the lock screen only to keep tiling state; its shortcuts are inactive while locked.",
   "shell-version": [
     "46",
     "47",
@@ -15,6 +15,6 @@
     "unlock-dialog"
   ],
   "settings-schema": "org.gnome.shell.extensions.keytile",
-  "version": 4,
+  "version": 5,
   "url": ""
 }

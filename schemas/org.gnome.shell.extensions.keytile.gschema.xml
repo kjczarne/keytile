@@ -9,6 +9,10 @@
       <default><![CDATA[['<Super>Return']]]></default>
       <summary>Enter arrange mode (tiles the current monitor/workspace first if needed)</summary>
     </key>
+    <key name="cycle-layout" type="as">
+      <default><![CDATA[['<Super><Alt>space']]]></default>
+      <summary>Switch the current monitor/workspace to the next layout</summary>
+    </key>
     <key name="focus-left" type="as">
       <default><![CDATA[['<Super><Alt>h']]]></default>
       <summary>Focus the window left</summary>
@@ -91,7 +95,27 @@
     <key name="master-ratio" type="d">
       <default>0.55</default>
       <range min="0.15" max="0.85"/>
-      <summary>Initial width fraction of the master (left) column</summary>
+      <summary>Initial width fraction of the master (left) column, and of the first split in the Dwindle layout</summary>
+    </key>
+    <key name="default-layout" type="s">
+      <choices>
+        <choice value='master-stack'/>
+        <choice value='dwindle'/>
+        <choice value='columns'/>
+        <choice value='grid'/>
+        <choice value='monocle'/>
+      </choices>
+      <default>'master-stack'</default>
+      <summary>Layout of newly tiled groups; changing it re-lays every tiled group</summary>
+    </key>
+    <key name="new-window-position" type="s">
+      <choices>
+        <choice value='after-focused'/>
+        <choice value='end'/>
+        <choice value='main'/>
+      </choices>
+      <default>'after-focused'</default>
+      <summary>Where a window that joins a tiled group goes in the layout order</summary>
     </key>
     <key name="highlight-enabled" type="b">
       <default>true</default>
