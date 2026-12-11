@@ -15,6 +15,7 @@ layout across all workspaces, matching how GNOME treats its windows.
 |---|---|
 | `Super+T` | Tile / untile this display on this workspace. Untiling restores each window's original position and size. |
 | `Super+Alt+Space` | Switch this display on this workspace to the next [layout](#layouts) |
+| `Super+Z` | [Zoom](#zoom) the focused tiled window to fill the display; again to unzoom |
 | `Super+Alt+H/J/K/L` | Focus the window left / below / above / right. Works tiled or floating, across displays. |
 | `Super+Alt+Shift+H/J/K/L` | Move (swap) the focused window in its layout |
 | `Super+Alt+Ctrl+H/J/K/L` | Resize in the layout (what this does [depends on the layout](#layouts)) |
@@ -62,6 +63,20 @@ Preferences → Appearance → Layout → "New windows go":
   the top of the stack.
 - **At the end**: always last (bottom of the stack in Main + stack).
 - **As the main window**: takes the first slot; everything else moves down one place.
+
+## Zoom
+
+`Super+Z` works like tmux's `prefix + z`: the focused tiled window temporarily fills its display
+(inside the usual gap), on top of the others, which keep their slots behind it. Press it again to
+put the window back. The zoom also ends, as in tmux, when you:
+
+- focus another window of the same layout (direction keys, Alt+Tab, a click),
+- open a new window on that display,
+- move or resize a window, switch the layout, or enter arrange mode.
+
+Focusing a window on another display, or a dialog of the zoomed window, keeps the zoom. From a
+zoomed window, the direction keys go by its slot in the layout, so `Super+Alt+H` reaches the
+window that is left of it when unzoomed.
 
 ## How arrange mode captures keys
 

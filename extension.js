@@ -5,6 +5,7 @@
 //
 //   Super+T          tile / untile the group under focus (restores original geometry)
 //   Super+Alt+Space  next layout for that group (see layouts.js)
+//   Super+Z          zoom / unzoom the focused tiled window (like tmux prefix + z)
 //   Super+Enter      arrange mode for that group:
 //                    arrows or hjkl = focus, Shift+dir = move, Ctrl+dir = resize,
 //                    Space = next layout, Enter / Esc / Super+Enter = leave
@@ -41,7 +42,7 @@ const MODIFIER_LABEL = {Shift: 'Shift', Control: 'Ctrl', Alt: 'Alt'};
 
 // Global shortcuts (gsettings keys of type 'as'), all user-configurable in Preferences.
 const KEYBINDINGS = [
-    'toggle-tiling', 'arrange-mode', 'cycle-layout',
+    'toggle-tiling', 'arrange-mode', 'cycle-layout', 'toggle-zoom',
     ...DIRS.map(d => `focus-${d}`),
     ...DIRS.map(d => `move-${d}`),
     ...DIRS.map(d => `resize-${d}`),
@@ -337,6 +338,7 @@ class Group {
         this.splitRatios = [];      // dwindle split k >= 1 -> first part's share (default 0.5)
         this.layoutName = ext.settings.get_string('default-layout');
         this.lastFocused = null;    // where 'after-focused' inserts new windows
+        this.zoomed = null;         // window filling the whole area (tmux-style zoom), or null
         this._winSignals = new Map();
         this._sources = new Set();
         this._queued = false;
@@ -369,6 +371,7 @@ class Group {
             this.order.push(win);
         } else {
             this._insert(win);
+            this.zoomed = null; // as in tmux: a new pane ends the zoom
         }
         this.weights.set(win, 1);
         // A new window usually has focus before it is adopted; that focus change
@@ -383,7 +386,11 @@ class Group {
                 this.queueLayout();
         };
         this._winSignals.set(win, [
-            win.connect('notify::minimized', () => this.queueLayout()),
+            win.connect('notify::minimized', () => {
+                if (this.zoomed === win)
+                    this.zoomed = null;
+                this.queueLayout();
+            }),
             win.connect('notify::fullscreen', () => this.queueLayout()),
             win.connect('notify::maximized-vertically', snapBack),
             win.connect('notify::maximized-horizontally', snapBack),
@@ -409,6 +416,8 @@ class Group {
         this.saved.delete(win);
         if (this.lastFocused === win)
             this.lastFocused = null;
+        if (this.zoomed === win)
+            this.zoomed = null;
         for (const id of this._winSignals.get(win) ?? []) {
             try {
                 win.disconnect(id);
@@ -438,7 +447,17 @@ class Group {
         return k === 0 ? this.ratio : this.splitRatios[k] ?? 0.5;
     }
 
+    // Where windows are placed: the layout, with a zoomed window over the whole area
+    // (the others keep their slots behind it, so unzooming is instant).
     computeRects() {
+        const rects = this.layoutRects();
+        if (this.zoomed && rects.has(this.zoomed))
+            rects.set(this.zoomed, this._box(this._ext.settings.get_int('gap')));
+        return rects;
+    }
+
+    // The layout's slots, ignoring zoom: what direction keys and the overlay go by.
+    layoutRects() {
         const gap = this._ext.settings.get_int('gap');
         const wins = this.visibleWindows();
         const rects = new Map();
@@ -460,6 +479,16 @@ class Group {
         for (const w of this.order)
             this.weights.set(w, 1);
         this.splitRatios = [];
+        this.zoomed = null;
+        this.layout();
+    }
+
+    // Zoom `win` (null = unzoom). Re-lays out only if something changed.
+    setZoom(win) {
+        const next = win && this.visibleWindows().includes(win) ? win : null;
+        if (next === this.zoomed)
+            return;
+        this.zoomed = next;
         this.layout();
     }
 
@@ -473,7 +502,7 @@ class Group {
                 return null;
             return wins[dir === 'left' || dir === 'up' ? i - 1 : i + 1] ?? null;
         }
-        return neighbour(win, this.computeRects(), dir);
+        return neighbour(win, this.layoutRects(), dir);
     }
 
     // Topmost visible member (the one you see in Monocle).
@@ -706,7 +735,7 @@ class ArrangeOverlay {
         this._dim.set_style(`background-color: rgba(0,0,0,${(0.35 * strength).toFixed(3)});`);
 
         const g = this._group;
-        let rects = g.computeRects();
+        let rects = g.layoutRects();
         const focus = global.display.get_focus_window();
         const active = rects.has(focus) ? focus : null;
 
@@ -943,8 +972,11 @@ export default class KeyTileExtension extends Extension {
             [d, d.connect('notify::focus-window', () => {
                 const win = d.get_focus_window();
                 const g = win ? this._winGroup.get(win) : null;
-                if (g)
-                    g.lastFocused = win;
+                if (!g)
+                    return; // dialogs, other displays, floating windows: zoom stays
+                g.lastFocused = win;
+                if (g.zoomed && g.zoomed !== win)
+                    g.setZoom(null); // as in tmux: selecting another pane ends the zoom
             })],
             [d, d.connect('workareas-changed', () => this._forEachGroup(g => g.queueLayout()))],
             [wm, wm.connect('workspace-removed', () => this._pruneWorkspaces())],
@@ -1007,6 +1039,8 @@ export default class KeyTileExtension extends Extension {
             return this.startArrange();
         if (name === 'cycle-layout')
             return this.cycleLayout();
+        if (name === 'toggle-zoom')
+            return this.toggleZoom();
         const [verb, dir] = name.split('-');
         if (verb === 'focus')
             return this.focusDirection(dir);
@@ -1229,7 +1263,27 @@ export default class KeyTileExtension extends Extension {
             this._groups.set(t.key, new Group(this, t.key, t.ws, t.monitor));
             this._notify(t.monitor, 'Tiling on');
         }
-        this._arrange = new ArrangeMode(this, this._groups.get(t.key));
+        const g = this._groups.get(t.key);
+        g.setZoom(null); // arrange mode works on the real layout
+        this._arrange = new ArrangeMode(this, g);
+    }
+
+    // tmux-style zoom: the focused tiled window fills the display until toggled
+    // again, another window of the layout is focused, or the layout changes.
+    toggleZoom() {
+        const win = global.display.get_focus_window();
+        const g = win ? this._winGroup.get(win) : null;
+        if (!g || !g.visibleWindows().includes(win)) {
+            this._notify(win?.get_monitor() ?? global.display.get_current_monitor(), 'Not tiled');
+            return;
+        }
+        if (this._arrange?.group === g)
+            this.endArrange();
+        const on = g.zoomed !== win;
+        g.setZoom(on ? win : null);
+        if (on)
+            win.raise();
+        this._notify(g.monitor, on ? 'Zoom on' : 'Zoom off');
     }
 
     // Switch the group under focus to its next layout.
@@ -1247,11 +1301,13 @@ export default class KeyTileExtension extends Extension {
     // Focus the nearest window in `dir` on the current workspace, across displays.
     // Tiled windows are judged by their slot, floating ones by their frame.
     // In Monocle, first step through the group's windows, then leave the display.
+    // From a zoomed window, go by its slot in the layout (which unzooms, as in tmux);
+    // with no neighbour there, leave the display.
     focusDirection(dir) {
         const ws = global.workspace_manager.get_active_workspace();
         const focus = global.display.get_focus_window();
         const fg = focus ? this._winGroup.get(focus) : null;
-        if (fg?.layoutName === 'monocle') {
+        if (fg && (fg.layoutName === 'monocle' || fg.zoomed === focus)) {
             const next = fg.neighbourOf(focus, dir);
             if (next) {
                 next.activate(global.get_current_time());
@@ -1259,13 +1315,14 @@ export default class KeyTileExtension extends Extension {
             }
         }
         const rects = new Map();
-        const hidden = new Set(); // Monocle windows under the one on top
+        const hidden = new Set(); // windows covered by a Monocle top window or a zoomed one
         for (const g of this._groups.values()) {
             if (g.ws !== null && g.ws !== ws)
                 continue;
             const groupRects = g.computeRects();
-            if (g.layoutName === 'monocle') {
-                const shown = groupRects.has(focus) ? focus : g.topWindow();
+            const zoomed = groupRects.has(g.zoomed) ? g.zoomed : null;
+            if (g.layoutName === 'monocle' || zoomed) {
+                const shown = zoomed ?? (groupRects.has(focus) ? focus : g.topWindow());
                 for (const w of groupRects.keys()) {
                     if (w !== shown)
                         hidden.add(w);
@@ -1300,6 +1357,7 @@ export default class KeyTileExtension extends Extension {
             this._notify(win?.get_monitor() ?? global.display.get_current_monitor(), 'Not tiled');
             return;
         }
+        g.setZoom(null); // as in tmux: rearranging ends the zoom
         if (verb === 'move') {
             const other = g.neighbourOf(win, dir);
             if (other)

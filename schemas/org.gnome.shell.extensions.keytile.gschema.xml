@@ -13,6 +13,10 @@
       <default><![CDATA[['<Super><Alt>space']]]></default>
       <summary>Switch the current monitor/workspace to the next layout</summary>
     </key>
+    <key name="toggle-zoom" type="as">
+      <default><![CDATA[['<Super>z']]]></default>
+      <summary>Zoom / unzoom the focused tiled window (fills its display, like tmux prefix + z)</summary>
+    </key>
     <key name="focus-left" type="as">
       <default><![CDATA[['<Super><Alt>h']]]></default>
       <summary>Focus the window left</summary>

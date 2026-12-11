@@ -25,6 +25,7 @@ const KEYTILE_BINDINGS = {
     'toggle-tiling': 'Tile / untile',
     'arrange-mode': 'Arrange mode',
     'cycle-layout': 'Next layout',
+    'toggle-zoom': 'Zoom window',
     ...Object.fromEntries(DIRS.map(d => [`focus-${d}`, `Focus ${d === 'up' ? 'above' : d === 'down' ? 'below' : d}`])),
     ...Object.fromEntries(DIRS.map(d => [`move-${d}`, `Move ${d}`])),
     ...Object.fromEntries(DIRS.map(d => [`resize-${d}`, `Resize ${d}`])),
@@ -427,6 +428,8 @@ export default class KeyTilePreferences extends ExtensionPreferences {
         general.add(shortcutRow(window, settings, 'arrange-mode', 'Tiles first if needed'));
         general.add(shortcutRow(window, settings, 'cycle-layout',
             `This display on this workspace: ${LAYOUTS.map(l => l.label).join(' → ')}`));
+        general.add(shortcutRow(window, settings, 'toggle-zoom',
+            'The focused tiled window fills the display; press again, or focus another window, to restore'));
         keysPage.add(general);
 
         const focus = new Adw.PreferencesGroup({
